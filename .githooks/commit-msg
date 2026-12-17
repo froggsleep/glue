@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep history single-author: reject co-author trailers and tool attribution lines.
+if grep -qiE '^(co-authored-by:|.*generated with \[?(claude|codex))' "$1"; then
+  echo "commit-msg: remove Co-authored-by / tool attribution lines" >&2
+  exit 1
+fi

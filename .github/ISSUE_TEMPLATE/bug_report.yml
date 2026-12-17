@@ -1,0 +1,40 @@
+name: Bug report
+description: Tell us what went wrong in a window.
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Leave out private details. Never paste `glue log` output.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try to do?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Does it happen in a blank document or on a public page?
+      description: If so, share the steps we can try.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report output
+      description: Run `glue report` in Terminal, or `glue report --last` if glue said ok but nothing happened. Read it before pasting it here.
