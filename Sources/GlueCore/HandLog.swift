@@ -214,9 +214,12 @@ package final class HandAudit {
             var record = HandLogRecord(request: request, reply: reply, started: started, ended: ended,
                                        secrets: secrets, requestID: id, stepIndex: index)
             record.diagnostics = details
-            record.panelID = clean(panelID)
-            record.appName = appName.map(clean)
-            record.bundleID = bundleID.map(clean)
+            // The panel's UUID and the app's name and bundle ID come from glue and macOS, never from
+            // typed text. Redacting a short secret inside them only mangled the name and showed
+            // where the secret's letters sit, as in "ManyFi[secret: 1 chars]ture".
+            record.panelID = UUID(uuidString: panelID) == nil ? clean(panelID) : panelID
+            record.appName = appName
+            record.bundleID = bundleID
             record.targetPID = targetPID
             record.windowTitle = windowTitle.map(clean)
             record.host = host

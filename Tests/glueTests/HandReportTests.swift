@@ -384,6 +384,46 @@ final class HandReportTests: XCTestCase {
         XCTAssertEqual(HandDiagnostics.safeKey("return"), "return")
     }
 
+    private final class NamedAttachment: HandAttachment, HandConversation {
+        let id = UUID()
+        let target: TargetWindow?
+        var handConversation: any HandConversation { self }
+        let hands = true
+        var acting = false
+        let handActorName = "test"
+        init(_ app: NSRunningApplication) {
+            target = TargetWindow(element: AXUIElementCreateApplication(app.processIdentifier), app: app)
+        }
+        func noteAction(_ text: String) {}
+    }
+
+    @MainActor func testShortSecretLeavesAppNameBundleAndPanelIntact() throws {
+        HandLog.flush()
+        let original = HandLog.directory
+        HandLog.directory = folder
+        defer { HandLog.flush(); HandLog.directory = original }
+        let app = NSRunningApplication.current
+        let attachment = NamedAttachment(app)
+        let name = try XCTUnwrap(attachment.target?.appName)
+        // A letter from the app name, and a hex letter when it has one, so the panel's UUID can hold it too.
+        let letter = try XCTUnwrap(name.first { "abcdef".contains($0) } ?? name.first)
+        let request = HandRequest(command: "type", args: ["4", String(letter)])
+        let audit = HandAudit(request)
+        audit.target(attachment)
+        audit.engine = .swift
+        audit.privacy(request, secure: true)
+        audit.finish(HandReply(error: "typed \(letter)", code: "stale_element"))
+        HandLog.flush()
+        let records = try String(contentsOf: folder.appendingPathComponent(
+            try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path).first)), encoding: .utf8)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(records.utf8)) as? [String: Any])
+        XCTAssertEqual(json["appName"] as? String, name)
+        XCTAssertEqual(json["bundleID"] as? String, app.bundleIdentifier)
+        XCTAssertEqual(json["panelID"] as? String, attachment.id.uuidString)
+        XCTAssertEqual(json["args"] as? [String], ["4", "[secret: 1 chars]"])
+        XCTAssertEqual(json["reply"] as? String, "typed [secret: 1 chars]")
+    }
+
     @MainActor func testBatchStepsKeepSeparateObservationsAndSecrets() throws {
         HandLog.flush()
         let original = HandLog.directory
