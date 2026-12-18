@@ -42,8 +42,9 @@ The generated appcast advertises the archive's architecture.
 Downloads and updates are served from reasonar.ai, which counts them. The app's
 `SUFeedURL` is `https://reasonar.ai/glue/appcast.xml` and the appcast points at
 `https://reasonar.ai/glue/download/glue-<VERSION>.zip`. After publishing, copy the zip to
-`public/glue/download/` and the appcast to `public/glue/appcast.xml` in the reasonar site,
-then point the `/glue/glue.zip` redirect in its `next.config.ts` at the new zip. The README
+`public/glue/download/`, the appcast to `public/glue/appcast.xml` and `release-notes.md` to
+`public/glue/release-notes.md` in the reasonar site, where `reasonar.ai/glue/releases` shows
+it, then point the `/glue/glue.zip` redirect in its `next.config.ts` at the new zip. The README
 links to that redirect, so it doesn't change between releases. Deploy the site right after
 the GitHub Release; until then, installed copies keep seeing the previous appcast.
 

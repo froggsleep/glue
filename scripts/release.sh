@@ -113,11 +113,12 @@ else
   "$sparkle_bin/generate_appcast" --account glue --download-url-prefix "https://reasonar.ai/glue/download/" "$out"
 fi
 [[ -s "$out/appcast.xml" ]] || { echo "Sparkle did not produce appcast.xml." >&2; exit 1; }
+cp RELEASE_NOTES.md "$out/release-notes.md"  # reasonar.ai/glue/releases reads this copy
 if $create_tag && ! git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
   git tag "$tag" HEAD
 fi
 echo "Prepared uploads:"
-printf '  %s\n' "$zip" "$out/appcast.xml"
+printf '  %s\n' "$zip" "$out/appcast.xml" "$out/release-notes.md"
 if $publish; then
   # Push the exact locally verified tag, rather than letting GitHub tag the default branch.
   git push origin "refs/tags/$tag:refs/tags/$tag"
