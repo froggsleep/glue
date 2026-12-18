@@ -73,6 +73,8 @@ final class ChatModel: ObservableObject {
 
     private let runner: Runner
     private var activeReply: UUID?
+    // A catalog update must not rename the reader partway through a turn.
+    private var activeModel: ModelChoice?
 
     init(runner: Runner = Runner()) {
         self.runner = runner
@@ -86,7 +88,7 @@ final class ChatModel: ObservableObject {
     /// Run after restoring existing sessions. A resumed conversation has its own binding.
     func preparePanel() {
         guard !running, let window, sessions[selection.model.provider] == nil else { return }
-        runner.prepare(selection: selection, panel: panelID, hands: hands)
+        runner.prepare(selection: Catalog.shared.resolve(selection), panel: panelID, hands: hands)
         guard sendScreen, hands, let windowHands, windowHands.usesRust else { return }
         endPreview()
         let next = WindowPreview(window, windowHands)
@@ -119,7 +121,7 @@ final class ChatModel: ObservableObject {
         HandTiming.mark("submit")
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !running else { return }
-        let selection = self.selection
+        let selection = Catalog.shared.resolve(self.selection)
         let provider = selection.model.provider
         // The person's files go under the work folder first, where the model's tools are allowed to read.
         let staged: [URL]
@@ -138,6 +140,7 @@ final class ChatModel: ObservableObject {
 
         let reply = Message(kind: .agent, author: selection.model.display, body: "")
         messages.append(reply)
+        activeModel = selection.model
         activeReply = reply.id
         running = true
 
@@ -250,10 +253,7 @@ final class ChatModel: ObservableObject {
 
     /// Keeps the effort only if the new provider has that level.
     func choose(_ model: ModelChoice) {
-        var next = selection
-        next.model = model
-        if let effort = next.effort, !model.provider.efforts.contains(effort) { next.effort = nil }
-        selection = next
+        selection = Catalog.shared.resolve(selection).choosing(model)
     }
 
     /// The conversation as an outside agent reads it with `glue chat`: oldest first, one entry per message.
@@ -318,7 +318,7 @@ final class ChatModel: ObservableObject {
     }
 
     func noteOutsideAction(_ text: String, actor: String) {
-        let own = HandActor.panel(selection.model.display)
+        let own = HandActor.panel(handActorName)
         guard actor != own else { return }
         noteAction(HandActor.note(text, actor: actor, ownActor: own))
     }
@@ -350,6 +350,7 @@ final class ChatModel: ObservableObject {
     }
 
     private func finishReply(_ id: UUID) {
+        activeModel = nil
         activeReply = nil
         edit(id) { $0 = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         messages.removeAll { $0.id == id && $0.body.isEmpty }
@@ -372,5 +373,5 @@ final class ChatModel: ObservableObject {
 }
 
 extension ChatModel: HandConversation {
-    var handActorName: String { selection.model.display }
+    var handActorName: String { (activeModel ?? Catalog.shared.resolve(selection).model).display }
 }

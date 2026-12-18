@@ -76,6 +76,8 @@ Open Settings from the menu bar to adjust the panel and its controls.
 
 - **Panel** sets the text size, background and whether panels stay visible when you switch apps.
 - **Brain** lets you pick a model and thinking level and check your sign-in.
+  glue asks each installed CLI for its models at launch and once an hour. If a CLI
+  doesn’t reply, glue keeps its last list.
 - **Eyes** sets screenshot size and how long glue keeps the images.
 - **Hands** lets the model click and type by default. Use the hand in a panel to turn that off
   for one window. Foreground control is a separate switch. Leave it off to block actions that

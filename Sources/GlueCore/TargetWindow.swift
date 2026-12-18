@@ -36,16 +36,33 @@ package final class TargetWindow {
     /// The topmost ordinary window of another app under a screen point (AppKit coordinates).
     package static func element(under point: NSPoint) -> (AXUIElement, NSRunningApplication, CGRect)? {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        let probe = CGPoint(x: point.x, y: primaryHeight - point.y)
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        return element(atScreenPoint: CGPoint(x: point.x, y: primaryHeight - point.y), in: visibleWindows())
+    }
+
+    package static func visibleWindows() -> [[String: Any]] {
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
+    }
+
+    /// Match the window at a point in window-server coordinates against a front-to-back snapshot.
+    package static func element(atScreenPoint probe: CGPoint, in list: [[String: Any]]) -> (AXUIElement, NSRunningApplication, CGRect)? {
         for info in list {
             guard let (pid, bounds) = hitCandidate(info, at: probe, excluding: getpid()),
                   let app = NSRunningApplication(processIdentifier: pid) else { continue }
             // The topmost window here belongs to this app; find its accessibility twin by frame.
             let windows = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
-            let match = windows.min { distance(frameOf($0), bounds) < distance(frameOf($1), bounds) }
-            guard let match, distance(frameOf(match), bounds) < 8 else { return nil }
+            // Reading a frame means two cross-process calls. Read each candidate at most once.
+            var closest: AXUIElement?
+            var best: CGFloat = 8
+            for window in windows {
+                let delta = distance(frameOf(window), bounds)
+                if delta < best {
+                    closest = window
+                    best = delta
+                    if delta == 0 { break }
+                }
+            }
+            guard let match = closest else { return nil }
             guard attribute(match, kAXRoleAttribute) as? String == kAXWindowRole,
                   isHitTestSubrole(attribute(match, kAXSubroleAttribute) as? String) else { continue }
             return (match, app, bounds)

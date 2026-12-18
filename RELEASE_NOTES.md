@@ -2,6 +2,11 @@
 
 ## Next
 
+## 0.3.3
+
+- Panels move more smoothly when you drag them or move the window they follow. Drag a panel over another window to highlight it, then let go to attach it.
+- The model picker checks Claude Code and Codex for available models and thinking levels at launch and every hour. If either command doesn't respond, glue keeps its last list.
+
 ## 0.3.2
 
 - `glue report` shows the app's name in full. Before, a one-letter password typed into that app hid matching letters in the name, which also showed where those letters were.

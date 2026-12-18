@@ -60,7 +60,7 @@ package final class HandObserver {
 
     /// One bounded IPC per unknown event; an unresponsive target falls back to invalidation.
     package func otherWindow(_ element: AXUIElement, _ notification: String) -> Bool {
-        guard notification != kAXFocusedUIElementChangedNotification else { return false }
+        guard !CFEqual(element, window), notification != kAXFocusedUIElementChangedNotification else { return false }
         func attribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
             AXUIElementSetMessagingTimeout(element, 0.1)
             var value: CFTypeRef?

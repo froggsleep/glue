@@ -5,7 +5,7 @@ import Combine
 
 /// A panel that takes typing without pulling focus away from the app it sits beside.
 final class AttachedPanel: NSPanel {
-    enum DragPhase { case changed, ended }
+    enum DragPhase { case changed(start: NSPoint), ended }
 
     init(chat: ChatModel, onDetach: @escaping () -> Void, onDrag: @escaping (DragPhase) -> Void) {
         super.init(
@@ -137,7 +137,7 @@ final class AttachedPanel: NSPanel {
             if !dragging, hypot(now.x - start.x, now.y - start.y) < 3 { continue }
             if !dragging { NSCursor.closedHand.push() }
             dragging = true
-            onDrag(.changed)
+            onDrag(.changed(start: start))
         }
         if dragging {
             NSCursor.pop()

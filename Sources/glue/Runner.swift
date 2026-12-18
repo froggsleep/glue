@@ -276,10 +276,11 @@ final class Runner {
     static func arguments(selection: Selection, session: String?, hands: Bool) -> [String] {
         switch selection.model.provider {
         case .claude:
-            var args = ["-p", "--model", selection.model.model, "--input-format", "stream-json",
+            var args = ["-p", "--input-format", "stream-json",
                         "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                         // --tools without strict MCP config inlines every MCP schema (208k tokens measured).
                         "--strict-mcp-config", "--tools", hands ? "Bash,Read" : "Read"]
+            if selection.model.model != "default" { args.insert(contentsOf: ["--model", selection.model.model], at: 1) }
             if hands { args += ["--allowedTools", "Bash(glue:*)", "--allowedTools", "Bash(\(Hands.commandPath):*)"] }
             if let effort = selection.effort { args += ["--effort", effort] }
             if let session { args += ["--resume", session] }
@@ -296,10 +297,15 @@ final class Runner {
     }
 
     private static func environment(for key: Binding) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
+        var env = cliEnvironment
         env["GLUE_PANEL"] = key.panel
         env["GLUE_AGENT"] = HandActor.panel(key.selection.model.display)
         env["GLUE_PANEL_READER"] = env["GLUE_AGENT"]
+        return env
+    }
+
+    static var cliEnvironment: [String: String] {
+        var env = ProcessInfo.processInfo.environment
         env["PATH"] = ([URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent().path] + searchPath + [env["PATH"] ?? ""]).joined(separator: ":")
         return env
     }

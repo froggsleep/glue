@@ -2,8 +2,6 @@ import GlueCore
 import AppKit
 import Combine
 
-typealias Spring = GluePanelMotion
-
 /// One panel, its conversation, and the window it is attached to — or no window, when it has been
 /// dropped on empty space and asks about the whole screen instead.
 final class Attachment: HandAttachment {
@@ -20,7 +18,10 @@ final class Attachment: HandAttachment {
     #endif
     private var panel: AttachedPanel!
     private var dragOffset: NSPoint?
-    private var spring: Spring?
+    private var dragHover: DragHover?
+    private var motion = PanelMotion()
+    private var tracker: WindowFollow?
+    private var lastHome: CGRect?
     private var pinWatcher: AnyCancellable?
     private var resizeWatcher: NSObjectProtocol?
     weak var owner: Attachments?
@@ -70,7 +71,7 @@ final class Attachment: HandAttachment {
         } else {
             // Apply the background policy before the first order request, not after
             // the next app switch: present() floats above every application's windows.
-            reposition(smooth: false)
+            reposition()
             frontmostChanged(to: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }
         // Unpinning while another app is in front hides the panel right away, as a switch would have.
@@ -84,6 +85,9 @@ final class Attachment: HandAttachment {
     var isFree: Bool { target == nil }
 
     func close(windowGone: Bool = false) {
+        endDrag()
+        tracker = nil
+        owner = nil
         if let resizeWatcher { NotificationCenter.default.removeObserver(resizeWatcher) }
         hands.reset(windowGone: windowGone)
         panel.dismiss()
@@ -104,6 +108,7 @@ final class Attachment: HandAttachment {
             let pid = target.pid
             HandWalk.queue.async { WebAccess.letGo(pid) }
             target.onEvent = { _ in }
+            tracker = nil
             self.target = nil
             chat.window = nil
             if let key = chat.storeKey { ChatStore.remove(key) }
@@ -115,11 +120,12 @@ final class Attachment: HandAttachment {
             panel.setAttached(false)
             panel.float()
         }
-        // Already free and dropped again, perhaps on another display: the header names the screen it is on now.
-        chat.targetTitle = Placement.screen(containing: panel.frame)?.localizedName ?? ""
-        // Dropped half off the edge, it springs back into view.
-        if let visible = Placement.screen(containing: panel.frame)?.visibleFrame {
-            var frame = panel.frame
+        // The spring may still be catching up, including across a display boundary.
+        var frame = panel.frame
+        if let destination = motion.spring?.goal { frame.origin = destination }
+        let screen = Placement.screen(containing: frame)
+        chat.targetTitle = screen?.localizedName ?? ""
+        if let visible = screen?.visibleFrame {
             frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
             frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
             head(to: frame.origin)
@@ -133,7 +139,7 @@ final class Attachment: HandAttachment {
         if target.isAppHidden {
             panel.orderOut(nil)
         } else if pid == target.pid, target.isFrontmostWindow, !target.isMinimized {
-            reposition(smooth: false)
+            reposition()
             panel.float()
         } else if chat.pinned {
             panel.stack(above: target.windowNumber)
@@ -143,50 +149,57 @@ final class Attachment: HandAttachment {
     }
 
     /// Head for the slot beside the window. A free panel has no slot and stays put.
-    func reposition(smooth: Bool = true) {
+    func reposition() {
         guard !isDragging, !panel.inLiveResize, target != nil else { return }
+        tracker?.invalidate()
         guard let frame = home() else {
-            // A hung app cannot report its frame; keep the panel until it answers or the window closes.
             if target?.isUnresponsive != true { owner?.detach(self, windowGone: true) }
             return
         }
-        if panel.frame.size != frame.size {
-            panel.setFrame(NSRect(origin: panel.frame.origin, size: frame.size), display: true)
-        }
-        if smooth {
-            head(to: frame.origin)
-        } else if panel.frame.origin != frame.origin {
-            spring = nil
-            panel.setFrameOrigin(frame.origin)
+        motion = PanelMotion()
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    func sampleWindow() {
+        guard panel.isVisible, !isDragging, !panel.inLiveResize else { return }
+        tracker?.sample { [weak self] bounds in
+            guard let self, owner != nil, panel.isVisible, !isDragging, !panel.inLiveResize,
+                  let frame = Placement.home(beside: Placement.appKitRect(bounds)), frame != lastHome else { return }
+            lastHome = frame
+            settle(beside: frame)
         }
     }
 
-    /// Spring to the slot from wherever the panel is now.
+    private func move(to origin: CGPoint) {
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+    }
+
     private func settle() {
-        if let frame = home() { head(to: frame.origin) }
+        guard let frame = home() else { return }
+        settle(beside: frame)
+    }
+
+    private func settle(beside frame: CGRect) {
+        if panel.frame.size != frame.size {
+            panel.setFrame(CGRect(origin: panel.frame.origin, size: frame.size), display: true)
+        }
+        head(to: frame.origin)
     }
 
     private func head(to goal: NSPoint) {
-        if spring == nil { spring = Spring(at: panel.frame.origin) }
-        guard spring?.goal != goal else { return }
-        spring?.goal = goal
-        owner?.wake()
+        motion.settle(from: panel.frame.origin, to: goal)
+        if motion.spring != nil { owner?.wake() }
     }
 
-    /// One frame of motion. Returns true once there is nowhere left to go.
     func step(dt: CGFloat) -> Bool {
-        guard spring != nil else { return true }
-        let done = spring!.step(dt: dt)
-        // A plain move: no relayout, no redraw, just the window server moving the surface.
-        panel.setFrameOrigin(spring!.position)
-        if done { spring = nil }
-        return done
+        if let point = motion.step(dt: dt) { move(to: point) }
+        return motion.spring == nil
     }
 
-    /// Where the panel belongs beside its window right now, or nil once the window is gone.
     private func home() -> NSRect? {
         guard let window = target?.frame else { return nil }
-        return Placement.home(beside: window)
+        lastHome = Placement.home(beside: window)
+        return lastHome
     }
 
     private func bind(_ window: TargetWindow) {
@@ -195,6 +208,8 @@ final class Attachment: HandAttachment {
         WebAccess.hold(window.pid)
         HandWalk.queue.async { WebAccess.prepare(window.pid, window: window.element, wait: 0) }
         window.onEvent = { [weak self] in self?.handle($0) }
+        tracker = WindowFollow(window)
+        lastHome = nil
         target = window
         panel.setAttached(true)
         chat.window = window
@@ -214,11 +229,13 @@ final class Attachment: HandAttachment {
         switch event {
         case .focusChanged:
             frontmostChanged(to: NSWorkspace.shared.frontmostApplication?.processIdentifier)
-        case .moved: reposition()
+        case .moved:
+            sampleWindow()
+            owner?.windowMoved()
         case .hidden: panel.orderOut(nil)
         case .shown:
             guard target?.isAppHidden != true else { panel.orderOut(nil); return }
-            reposition(smooth: false)
+            reposition()
             frontmostChanged(to: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         case .closed: owner?.detach(self, windowGone: true)
         }
@@ -226,20 +243,39 @@ final class Attachment: HandAttachment {
 
     // MARK: - Dragging the panel: onto another window, or onto nothing
 
+    private func endDrag() {
+        dragOffset = nil
+        dragHover?.cancel()
+        dragHover = nil
+    }
+
+    private func follow(_ mouse: NSPoint) {
+        guard let offset = dragOffset else { return }
+        head(to: NSPoint(x: mouse.x - offset.x, y: mouse.y - offset.y))
+    }
+
     private func drag(_ phase: AttachedPanel.DragPhase) {
+        guard owner != nil else { return }
         let mouse = NSEvent.mouseLocation
         switch phase {
-        case .changed:
+        case .changed(let start):
             if dragOffset == nil {
-                dragOffset = NSPoint(x: mouse.x - panel.frame.minX, y: mouse.y - panel.frame.minY)
+                tracker?.invalidate()
+                motion = PanelMotion()
+                dragOffset = NSPoint(x: start.x - panel.frame.minX, y: start.y - panel.frame.minY)
                 panel.alphaValue = 0.92
+                dragHover = DragHover(lookup: DragHover.windowLookup()) { [weak self] hit in
+                    // Hover only highlights. Retarget the spring to a new window on release.
+                    guard let self else { return }
+                    owner?.hover(hit, from: self)
+                }
             }
-            guard let offset = dragOffset else { return }
-            let underCursor = NSPoint(x: mouse.x - offset.x, y: mouse.y - offset.y)
-            // Near a window that can take it, the panel pulls into the slot it would land in.
-            head(to: owner?.hover(at: mouse, from: self) ?? underCursor)
+            follow(mouse)
+            dragHover?.move(to: mouse)
         case .ended:
-            dragOffset = nil
+            // A preview is never authority to attach. Drop probes the release point afresh.
+            follow(mouse)
+            endDrag()
             panel.alphaValue = 1
             switch owner?.drop(at: mouse, from: self) ?? .stay {
             case .moved: break
@@ -253,7 +289,17 @@ final class Attachment: HandAttachment {
 /// Every attachment, plus what they share: the shortcut, app switches, live drags and the drop highlight.
 final class Attachments {
     private var all: [Attachment] = [] {
-        didSet { if all.isEmpty { displayLink?.isPaused = true } }
+        didSet {
+            if all.isEmpty {
+                displayLink?.isPaused = true
+                if let dragMonitor { NSEvent.removeMonitor(dragMonitor); self.dragMonitor = nil }
+            } else if dragMonitor == nil {
+                // Some apps only send AXMoved at mouse-up. Wake on drag without reading its contents.
+                dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
+                    self?.windowMoved()
+                }
+            }
+        }
     }
     /// Panels let go while their window stayed open, so a stale selector hears that and not "gone".
     private var detachedIDs: Set<String> = []
@@ -261,6 +307,8 @@ final class Attachments {
     private var activationObserver: NSObjectProtocol?
     private var displayLink: CADisplayLink?
     private var goneCheck: Timer?
+    private var dragMonitor: Any?
+    private var followUntil: CFTimeInterval = 0
 
     init() {
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -269,24 +317,29 @@ final class Attachments {
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             self?.all.forEach { $0.frontmostChanged(to: app?.processIdentifier) }
         }
-        // Runs once per screen refresh while anything is moving: it reads the live drag of a window
-        // (some apps only report the final position) and eases every panel toward where it belongs.
+        // Sample at most once per refresh, even during a burst of move and resize events.
         displayLink = NSScreen.main?.displayLink(target: self, selector: #selector(tick(_:)))
         displayLink?.add(to: .main, forMode: .common)
         displayLink?.isPaused = true
         // The close notice does not always come (Chrome), so look for vanished windows once a second.
         goneCheck = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
+            guard let self, displayLink?.isPaused != false, !all.contains(where: { $0.isDragging }) else { return }
             for attachment in all where attachment.target?.isGone == true {
                 detach(attachment, windowGone: true)
             }
         }
     }
 
-    /// A conversation always resolves to its own panel, even after detaching.
+    deinit {
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor) }
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        goneCheck?.invalidate()
+        displayLink?.invalidate()
+    }
+
     /// Every panel beside a window takes the shared width again.
     func relayout() {
-        for attachment in all { attachment.reposition(smooth: false) }
+        for attachment in all { attachment.reposition() }
     }
 
     /// `detach` may also pick a panel whose window is gone: a closed TextEdit document and its hidden
@@ -519,14 +572,15 @@ final class Attachments {
         displayLink?.isPaused = false
     }
 
-    private var mouseReleasedAt = Date.distantPast
+    func windowMoved() {
+        guard !all.isEmpty else { return }
+        followUntil = CACurrentMediaTime() + 0.15
+        wake()
+    }
 
     @objc private func tick(_ link: CADisplayLink) {
-        let mouseDown = NSEvent.pressedMouseButtons & 1 == 1
-        if mouseDown { mouseReleasedAt = Date() }
-        // Keep reading briefly after the button is released: the window settles a frame or two later.
-        let following = mouseDown || mouseReleasedAt.timeIntervalSinceNow > -0.4
-        if following { all.forEach { $0.reposition() } }
+        let following = CACurrentMediaTime() < followUntil
+        if following, !all.contains(where: { $0.isDragging }) { all.forEach { $0.sampleWindow() } }
         let dt = CGFloat(min(max(link.targetTimestamp - link.timestamp, 1.0 / 240), 1.0 / 30))
         var settled = true
         for attachment in all where !attachment.step(dt: dt) { settled = false }
@@ -558,20 +612,17 @@ final class Attachments {
         if let pid { HandWalk.queue.async { WebAccess.letGo(pid) } }
     }
 
-    /// Lights up the window under the cursor and returns the slot the panel would take beside it,
-    /// or nil when there is nothing there it could land on.
-    func hover(at point: NSPoint, from source: Attachment) -> NSPoint? {
-        guard let (element, _, bounds) = TargetWindow.element(under: point),
-              source.target?.isSame(as: element) != true else {
+    /// Highlight the candidate without moving the panel away from the pointer.
+    func hover(_ hit: DragHover.Hit?, from source: Attachment) {
+        guard let hit, source.target?.isSame(as: hit.element) != true else {
             highlight.hide()
-            return nil
+            return
         }
-        let taken = attachment(for: element) != nil
+        let taken = attachment(for: hit.element) != nil
         // A light tick on the trackpad each time a new window lights up.
-        if highlight.show(over: Placement.appKitRect(bounds), taken: taken), !taken {
+        if highlight.show(over: hit.bounds, taken: taken), !taken {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        return taken ? nil : Placement.home(beside: Placement.appKitRect(bounds))?.origin
     }
 
     enum DropResult { case moved, stay, released }

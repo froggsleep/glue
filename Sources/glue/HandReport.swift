@@ -185,7 +185,7 @@ struct HandReport: Encodable {
             delivery = record.delivery.map { HandReply.Delivery(rawValue: $0)?.rawValue ?? "unknown" }
             retry = record.retry.map { HandReply.Retry(rawValue: $0)?.rawValue ?? "unknown" }
             durationMS = Int(exactly: record.durationMS.rounded())
-            let model = Catalog.models.first { HandActor.panel($0.display) == record.actor }
+            let model = (Catalog.shared.models + Catalog.builtIn).first { HandActor.panel($0.display) == record.actor }
             agent = model?.provider.rawValue ?? known(record.actor.lowercased(), ["claude", "codex"]) ?? "other"
             guard let d = record.diagnostics else { return }
             if outcome == "error" {

@@ -94,7 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A parallel test candidate owns only its endpoint and explicitly attached test windows.
         if isolatedTest { return }
         pruneCaptures()
-        pruneTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in self?.pruneCaptures() }
+        Catalog.shared.refresh()
+        pruneTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            self?.pruneCaptures()
+            Catalog.shared.refresh()
+        }
         installEditMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // The bundled mark; a bare `swift run` has no bundle resources, so it keeps the system symbol.
@@ -132,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Catalog.shared.stop()
         attachments.shutdown()
         handServer?.stop()
     }

@@ -43,7 +43,7 @@ final class Settings: ObservableObject {
         keepScreenshots = [0, 1, 7, 30].contains(keep) ? keep : 7
         let env = ProcessInfo.processInfo.environment
         if env["GLUE_TEST_HAND_PORT_FILE"] != nil, let name = env["GLUE_TEST_MODEL"],
-           let model = Catalog.models.first(where: { $0.display == name }) {
+           let model = Catalog.builtIn.first(where: { $0.display == name }) {
             selection = Selection(model: model, effort: nil)
         } else {
             selection = Selection.load()
@@ -55,6 +55,8 @@ final class Settings: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var settings: Settings
+    @ObservedObject private var catalog = Catalog.shared
+    private var current: Selection { catalog.resolve(settings.selection) }
 
     var body: some View {
         Form {
@@ -91,15 +93,15 @@ struct SettingsView: View {
                 Picker("Default model", selection: modelBinding) {
                     ForEach(Provider.allCases, id: \.self) { provider in
                         Section(provider.title) {
-                            ForEach(Catalog.models.filter { $0.provider == provider }, id: \.self) { choice in
+                            ForEach(catalog.choices(for: provider, keeping: current.model), id: \.self) { choice in
                                 Text(choice.display).tag(choice)
                             }
                         }
                     }
                 }
-                Picker("Thinking", selection: $settings.selection.effort) {
+                Picker("Thinking", selection: effortBinding) {
                     Text("Default").tag(String?.none)
-                    ForEach(settings.selection.model.provider.efforts, id: \.self) { level in
+                    ForEach(current.model.efforts, id: \.self) { level in
                         Text(Selection.title(effort: level)).tag(String?.some(level))
                     }
                 }
@@ -147,14 +149,12 @@ struct SettingsView: View {
         .frame(width: 380, height: 930)
     }
 
-    /// Switching provider drops a thinking level the new CLI does not accept.
     private var modelBinding: Binding<ModelChoice> {
-        Binding(get: { settings.selection.model }, set: { model in
-            var next = settings.selection
-            next.model = model
-            if let effort = next.effort, !model.provider.efforts.contains(effort) { next.effort = nil }
-            settings.selection = next
-        })
+        Binding(get: { current.model }, set: { settings.selection = current.choosing($0) })
+    }
+
+    private var effortBinding: Binding<String?> {
+        Binding(get: { current.effort }, set: { settings.selection = Selection(model: current.model, effort: $0) })
     }
 }
 
@@ -172,6 +172,7 @@ final class SettingsWindow {
             window.center()
             self.window = window
         }
+        Catalog.shared.refresh()
         Connections.shared.refresh()
         CommandLineTool.shared.refresh()
         NSApp.activate(ignoringOtherApps: true)
