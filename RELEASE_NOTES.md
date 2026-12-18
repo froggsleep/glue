@@ -2,6 +2,8 @@
 
 ## Next
 
+## 0.3.2
+
 - `glue report` shows the app's name in full. Before, a one-letter password typed into that app hid matching letters in the name, which also showed where those letters were.
 
 ## 0.3.1

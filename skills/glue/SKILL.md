@@ -2,7 +2,7 @@
 name: glue
 description: For agents outside the glue panel only. Use the glue CLI to read, click, or type in a native macOS or browser window. An attached glue panel already provides its own instructions. Excludes headless web scraping.
 metadata:
-  glue-version: "0.3.1"
+  glue-version: "0.3.2"
 ---
 
 # glue
